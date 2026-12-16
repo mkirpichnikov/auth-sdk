@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "authsdk"
+version = "1.0.0"
+description = "Issue and verify signed service tokens"
+requires-python = ">=3.9"
+
+[tool.setuptools]
+packages = ["authsdk"]
