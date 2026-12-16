@@ -3,7 +3,7 @@
 A small Python library for issuing and verifying signed service tokens.
 
 ```
-pip install "authsdk @ git+https://github.com/mkirpichnikov/auth-sdk@v1.0.0"
+pip install "authsdk @ git+https://github.com/mkirpichnikov/auth-sdk@v2.0.0"
 ```
 
 ## Versions

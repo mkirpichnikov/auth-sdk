@@ -1,47 +1,74 @@
-"""authsdk 1.x: issue and verify signed service tokens."""
+"""authsdk 2.x: issue and verify signed service tokens."""
 import base64
 import hashlib
 import hmac
 import json
 import time
+from dataclasses import dataclass
+from typing import FrozenSet, Optional
 
-__version__ = "1.0.0"
-__all__ = ["AuthError", "issue_token", "verify_token", "has_scope"]
-
-
-class AuthError(Exception):
-    """Raised when a token is malformed, tampered with or expired."""
+__version__ = "2.0.0"
+__all__ = ["Claims", "Client", "ExpiredToken", "InvalidToken"]
 
 
-def _sign(secret, body):
-    return hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+class InvalidToken(Exception):
+    """Raised when a token is malformed or tampered with."""
 
 
-def issue_token(secret, sub, scopes="", tenant=None, ttl=3600, now=None):
-    """Return a signed token. `scopes` is one space-separated string."""
-    issued = int(time.time() if now is None else now)
-    payload = {"sub": sub, "scopes": scopes, "tenant": tenant, "exp": issued + ttl}
-    body = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode())
-    return body.decode() + "." + _sign(secret, body)
+class ExpiredToken(InvalidToken):
+    """Raised when a token is past its expiry."""
 
 
-def verify_token(secret, token, now=None):
-    """Return the claims dict with keys sub, scopes, tenant, exp."""
-    try:
-        body, signature = token.encode().split(b".", 1)
-    except (AttributeError, ValueError):
-        raise AuthError("malformed token")
-    if not hmac.compare_digest(_sign(secret, body), signature.decode()):
-        raise AuthError("bad signature")
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(body))
-    except ValueError:
-        raise AuthError("malformed token")
-    current = int(time.time() if now is None else now)
-    if payload["exp"] <= current:
-        raise AuthError("token expired")
-    return payload
+@dataclass(frozen=True)
+class Claims:
+    subject: str
+    scopes: FrozenSet[str]
+    tenant: Optional[str]
+    expires_at: int
+
+    def has_scope(self, scope):
+        return scope in self.scopes
 
 
-def has_scope(claims, scope):
-    return scope in claims["scopes"].split()
+class Client:
+    def __init__(self, secret, clock=time.time):
+        self._secret = secret.encode()
+        self._clock = clock
+
+    def _sign(self, body):
+        return hmac.new(self._secret, body, hashlib.sha256).hexdigest()
+
+    def issue(self, subject, scopes=(), tenant=None, ttl=3600):
+        if isinstance(scopes, str):
+            raise TypeError("scopes must be an iterable of strings, not one string")
+        payload = {
+            "sub": subject,
+            "scopes": sorted(scopes),
+            "tenant": tenant,
+            "exp": int(self._clock()) + ttl,
+        }
+        body = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode())
+        return body.decode() + "." + self._sign(body)
+
+    def verify(self, token):
+        try:
+            body, signature = token.encode().split(b".", 1)
+        except (AttributeError, ValueError):
+            raise InvalidToken("malformed token")
+        if not hmac.compare_digest(self._sign(body), signature.decode()):
+            raise InvalidToken("bad signature")
+        try:
+            payload = json.loads(base64.urlsafe_b64decode(body))
+        except ValueError:
+            raise InvalidToken("malformed token")
+        if payload["exp"] <= int(self._clock()):
+            raise ExpiredToken("token expired")
+        raw = payload["scopes"]
+        # Tokens issued by 1.x carry scopes as one space-separated string.
+        scopes = raw.split() if isinstance(raw, str) else raw
+        return Claims(
+            subject=payload["sub"],
+            scopes=frozenset(scopes),
+            tenant=payload.get("tenant"),
+            expires_at=payload["exp"],
+        )
